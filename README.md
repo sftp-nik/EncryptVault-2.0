@@ -27,17 +27,17 @@ python gui.py
 ## Capabilities
 
 - Create or unlock a local password-protected vault.
-- Import multiple files with encrypted filenames and AES-GCM encrypted content.
+- Move multiple files into the vault, verifying decrypted bytes before removing each source path.
 - Browse protected files and export decrypted copies.
 - Reject wrong passwords and modified ciphertext.
 - Prevent overwriting existing exported files.
-- Preserve original plaintext files when importing.
+- Remove the original file path only after encrypted record verification succeeds.
 
 ## Limitations and security
 
 - 64 MiB individual file size limit; file contents are held in memory during operations.
 - No cloud sync, folders, auto-lock, independent security audit, or forgotten-password recovery.
-- The program **does not delete your original files**, so importing does not hide or secure preexisting plaintext copies.
+- **Move to Vault removes original files.** Keep an independent, encrypted backup before using it with important data. This is not secure erasure: SSDs, hardlinks, snapshots, sync folders and backups may retain copies.\n- The command-line `add` operation still preserves its originals (different from GUI Move to Vault).
 - Keep a safe backup of the entire `~/.encryptvault2` directory, including `key.json`.
 - Only install packages from trustworthy sources and do not store irreplaceable data without tested backups.
 - The GUI uses a background worker but does not defend against malware or other processes running with your user privileges.
