@@ -79,7 +79,7 @@ def get_records(key):
     return records
 
 def import_one(key, filename):
-    vault.add(key, filename)  # Non-destructive import; original remains unchanged.
+    return vault.move_to_vault(key, filename)  # Verify and move into vault.
 
 def export_one(key, file_id, output_path):
     _, contents = vault.read_record(key, file_id)
@@ -170,9 +170,9 @@ class VaultWindow(QMainWindow):
         lock_button.clicked.connect(self.lock)
         header.addWidget(lock_button)
         layout.addLayout(header)
-        layout.addWidget(self.label("Local encryption • Originals preserved • No cloud uploads", "subtle"))
+        layout.addWidget(self.label("Local encryption • Source removed after verified vault import", "subtle"))
         buttons = QHBoxLayout()
-        self.import_button = QPushButton("＋ Import files")
+        self.import_button = QPushButton("＋ Move files to vault")
         self.import_button.clicked.connect(self.import_files)
         self.export_button = QPushButton("↗ Export selected")
         self.export_button.clicked.connect(self.export_selected)
@@ -278,18 +278,27 @@ class VaultWindow(QMainWindow):
         self.status.setText(f"{len(records)} encrypted record(s) • {vault.ROOT}")
 
     def import_files(self):
-        filenames, _ = QFileDialog.getOpenFileNames(self, "Select files to encrypt")
+        filenames, _ = QFileDialog.getOpenFileNames(self, "Select files to move into vault")
         if not filenames:
             return
 
         def work():
+            moved, failed = [], []
             for filename in filenames:
-                import_one(self.key, filename)
-            return len(filenames)
+                try:
+                    moved.append(import_one(self.key, filename))
+                except Exception as exc:
+                    failed.append(f"{Path(filename).name}: {exc}")
+            return len(moved), failed
 
-        def finished(count):
-            QMessageBox.information(self, "Import complete",
-                                    f"Encrypted {count} files. Original files were not modified.")
+        def finished(result):
+            count, failed = result
+            message = f"Moved {count} file(s). Originals removed only after verified encryption."
+            if failed:
+                message += "\n\nFailed moves (check original files):\n" + "\n".join(failed[:8])
+                QMessageBox.warning(self, "Move finished with errors", message)
+            else:
+                QMessageBox.information(self, "Move complete", message)
             self.refresh()
         self.launch(work, finished)
 
