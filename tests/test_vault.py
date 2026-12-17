@@ -40,3 +40,40 @@ def test_tampering(private_root):
 
 def test_password_length(private_root):
     with pytest.raises(ValueError):vault.initialize_password("short")
+
+def test_move_removes_source_after_verified_import(private_root):
+    password = "Long test password for vault"
+    vault.initialize_password(password)
+    key = vault.unlock_password(password)
+    source = private_root / "private.txt"
+    source.write_bytes(b"private content")
+    ident = vault.move_to_vault(key, source)
+    assert not source.exists()
+    meta, plaintext = vault.read_record(key, ident)
+    assert meta["name"] == "private.txt"
+    assert plaintext == b"private content"
+
+def test_move_verification_failure_keeps_source(private_root, monkeypatch):
+    password = "Long test password for vault"
+    vault.initialize_password(password)
+    key = vault.unlock_password(password)
+    source = private_root / "important.txt"
+    source.write_bytes(b"valuable")
+    def broken_verify(*args):
+        raise ValueError("Simulated verification failure")
+    monkeypatch.setattr(vault, "read_record", broken_verify)
+    with pytest.raises(ValueError, match="Simulated"):
+        vault.move_to_vault(key, source)
+    assert source.read_bytes() == b"valuable"
+
+def test_move_rejects_symlinks(private_root):
+    password = "Long test password for vault"
+    vault.initialize_password(password)
+    key = vault.unlock_password(password)
+    source = private_root / "original"
+    source.write_bytes(b"important")
+    link = private_root / "shortcut"
+    link.symlink_to(source)
+    with pytest.raises(ValueError, match="regular files"):
+        vault.move_to_vault(key, link)
+    assert source.exists()
