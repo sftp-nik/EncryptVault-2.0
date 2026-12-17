@@ -128,5 +128,56 @@ def main():
         print('Error:', exc, file=sys.stderr)
     return 1
 
+
+
+# Reusable API for the graphical application (compatible with the original format).
+def initialize_password(password):
+    if ROOT.exists():
+        raise ValueError("Vault directory already exists.")
+    if len(password)<16:
+        raise ValueError("Use at least 16 characters.")
+    salt=secrets.token_bytes(16)
+    key=secrets.token_bytes(32)
+    wrapped=seal(derive(password,salt),key,HEADER)
+    ROOT.mkdir(mode=0o700)
+    (ROOT/'files').mkdir(mode=0o700)
+    write_new(ROOT/'key.json',json.dumps({'version':1,'salt':salt.hex(),
+              'wrapped':base64.b64encode(wrapped).decode()}).encode())
+
+def unlock_password(password):
+    meta=json.loads((ROOT/'key.json').read_text())
+    if meta['version']!=1: raise ValueError('Unsupported vault version.')
+    key=unseal(derive(password,bytes.fromhex(meta['salt'])),
+               base64.b64decode(meta['wrapped']),HEADER)
+    if len(key)!=32: raise ValueError('Invalid master key.')
+    return key
+
+def add_file(key,source):
+    source=Path(source).expanduser()
+    if not source.is_file() or source.is_symlink():
+        raise ValueError('Only regular files supported.')
+    with source.open('rb') as f:data=f.read(LIMIT+1)
+    if len(data)>LIMIT:raise ValueError('File exceeds 64 MiB limit.')
+    ident=secrets.token_hex(16)
+    meta=json.dumps({'name':source.name,'size':len(data)}).encode()
+    payload=len(meta).to_bytes(4,'big')+meta+data
+    write_new(ROOT/'files'/(ident+'.ev'),seal(key,payload,RECORD+ident.encode()))
+    return ident
+
+def list_records(key):
+    result=[]
+    for path in sorted((ROOT/'files').glob('*.ev')):
+        try:
+            meta,_=read_record(key,path.stem)
+            result.append({'id':path.stem,'name':meta['name'],'size':meta['size']})
+        except (InvalidTag,ValueError,OSError,KeyError,TypeError):
+            result.append({'id':path.stem,'error':'Damaged or unreadable record'})
+    return result
+
+def export_file(key,ident,destination):
+    meta,data=read_record(key,ident)
+    write_new(Path(destination).expanduser(),data)
+    return destination
+
 if __name__ == '__main__':
     sys.exit(main())
