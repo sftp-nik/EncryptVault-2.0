@@ -179,5 +179,52 @@ def export_file(key,ident,destination):
     write_new(Path(destination).expanduser(),data)
     return destination
 
+
+def move_to_vault(key, source):
+    """Encrypt and verify bytes before removing the original.
+
+    Removal is a normal unlink, not a secure erase of SSDs or backups.
+    If removal fails, the encrypted record is retained.
+    """
+    import hashlib
+    import stat
+
+    source = Path(source).expanduser().absolute()
+    if source == ROOT or ROOT in source.parents:
+        raise ValueError("Cannot move files already inside the vault.")
+    before = source.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("Only regular files supported, not symlinks.")
+    if before.st_size > LIMIT:
+        raise ValueError("File exceeds the 64 MiB limit.")
+    with source.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise ValueError("Source changed before import.")
+        data = stream.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise ValueError("File exceeds the 64 MiB limit.")
+        identifier = secrets.token_hex(16)
+        metadata = json.dumps({"name": source.name, "size": len(data)}).encode()
+        payload = len(metadata).to_bytes(4, "big") + metadata + data
+        write_new(ROOT / "files" / (identifier + ".ev"),
+                  seal(key, payload, RECORD + identifier.encode()))
+
+        metadata_back, data_back = read_record(key, identifier)
+        if (metadata_back.get("name") != source.name or
+            metadata_back.get("size") != len(data) or
+            hashlib.sha256(data_back).digest() != hashlib.sha256(data).digest()):
+            raise ValueError("Verification failed; source was retained.")
+
+        expected = (before.st_dev, before.st_ino, before.st_size,
+                    before.st_mtime_ns, before.st_ctime_ns)
+        for current in (source.lstat(), os.fstat(stream.fileno())):
+            actual = (current.st_dev, current.st_ino, current.st_size,
+                      current.st_mtime_ns, current.st_ctime_ns)
+            if actual != expected:
+                raise ValueError("Source changed during encryption; source retained.")
+        source.unlink()
+    return identifier
+
 if __name__ == '__main__':
     sys.exit(main())
